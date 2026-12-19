@@ -1,0 +1,104 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Envy's Elegance: the whole stack for local development in Docker Desktop.
+#
+#   docker compose up --build        first run (or after changing package.json)
+#   docker compose up -d             later runs, then manage it from Docker Desktop
+#
+#   Website   http://localhost:3000
+#   API       http://localhost:5001/health
+#   Admin     http://localhost:3000/login   (admin@envyselegance.com.np / dev-Password-123)
+#   Database  http://localhost:8080         (Adminer: server "postgres", user/pass/db "envy"/"envy"/"envys_elegance")
+#
+# Source folders are mounted, so edits on your Mac reload instantly.
+# The defaults below are for development only. To change any of them, put the
+# variable in a root .env file (see .env.example); it overrides these values.
+# Production does not use Docker: see docs/DEPLOYMENT.md.
+# ─────────────────────────────────────────────────────────────────────────────
+name: envys-elegance
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: envy-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: envy
+      POSTGRES_PASSWORD: envy
+      POSTGRES_DB: envys_elegance
+    ports: ["127.0.0.1:5432:5432"] # this Mac only, never the network
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U envy -d envys_elegance"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  server:
+    build: ./server
+    container_name: envy-server
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: development
+      PORT: 5001
+      DATABASE_URL: postgresql://envy:envy@postgres:5432/envys_elegance
+      DIRECT_URL: postgresql://envy:envy@postgres:5432/envys_elegance
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:3000}
+      SERVER_PUBLIC_URL: ${SERVER_PUBLIC_URL:-http://localhost:5001}
+      FORCE_HTTPS: "false"
+      # dev-only secrets; production uses real random values set on Render
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-only-access-secret-change-me-0123456789abcdef}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-only-refresh-secret-change-me-fedcba9876543210}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@envyselegance.com.np}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-dev-Password-123}
+      ADMIN_NAME: ${ADMIN_NAME:-Admin}
+      LEAD_NOTIFY_EMAIL: ${LEAD_NOTIFY_EMAIL:-hello@envyselegance.com.np}
+    # apply migrations, create the admin once (the seed skips an existing one), then start with live reload
+    command: sh -c "npx prisma migrate deploy && node prisma/seed.js && npm run dev"
+    ports: ["127.0.0.1:5001:5001"]
+    volumes:
+      - ./server:/app
+      - server_node_modules:/app/node_modules
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5001/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 40s
+      retries: 6
+
+  client:
+    build: ./client
+    container_name: envy-client
+    restart: unless-stopped
+    environment:
+      # the browser on your Mac calls the API, so these stay localhost
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5001/api/v1}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+      WATCHPACK_POLLING: "true" # reliable hot reload for files edited on the Mac
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./client:/app
+      - client_node_modules:/app/node_modules
+      - client_next:/app/.next
+    depends_on:
+      server: { condition: service_healthy }
+
+  adminer:
+    image: adminer:latest
+    container_name: envy-adminer
+    restart: unless-stopped
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: [postgres]
+
+volumes:
+  pgdata:
+  server_node_modules:
+  client_node_modules:
+  client_next:

@@ -1,0 +1,23 @@
+# secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# deps & builds
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# runtime
+logs/
+*.log
+uploads/
+
+# os / editors
+.DS_Store
+.vscode/
+.idea/
